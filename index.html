@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Goku vs Saitama - Stickman Anime</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #080d1b; color: #fff;
+    font-family: system-ui, Arial, sans-serif;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  header { padding: 14px 16px 8px; text-align: center; }
+  h1 { margin: 0; font-size: clamp(20px, 5vw, 30px); }
+  header p { margin: 5px 0 0; color: #b8c5df; font-size: 13px; }
+  .stage {
+    width: min(100%, 1000px); margin: 12px auto; padding: 0 10px;
+  }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 16 / 9;
+    background: #111a32; border: 2px solid #33446c; border-radius: 12px;
+  }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;
+    padding: 10px;
+  }
+  button {
+    border: 0; border-radius: 9px; padding: 11px 18px;
+    background: #315de0; color: white; font-weight: 700; font-size: 15px;
+  }
+  button.secondary { background: #26334f; }
+  button:active { transform: scale(.98); }
+  .info {
+    width: min(100% - 24px, 960px); margin: 0 auto 18px;
+    background: #111a2d; border: 1px solid #2b3a5d; border-radius: 10px;
+    padding: 12px 14px;
+  }
+  #chapter { font-weight: 700; color: #a9c4ff; }
+  #caption { min-height: 24px; margin-top: 4px; color: #e1e8f7; }
+  .bar { height: 7px; background: #26334f; border-radius: 8px; overflow: hidden; margin-top: 10px; }
+  #progress { height: 100%; width: 0%; background: #6d8fff; }
+  #time { color: #aebbd5; font-size: 12px; text-align: right; margin-top: 5px; }
+  footer { text-align: center; color: #8d9ab4; font-size: 11px; padding: 0 12px 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ GOKU vs SAITAMA ⚡</h1>
+  <p>Stickman anime fan animation • 4:30 runtime</p>
+</header>
+
+<main class="stage">
+  <canvas id="screen" width="960" height="540" aria-label="Stickman anime fight animation"></canvas>
+</main>
+
+<div class="controls">
+  <button id="play">▶ Play</button>
+  <button id="restart" class="secondary">↻ Restart</button>
+  <button id="sound" class="secondary">🔇 Sound: Off</button>
+  <button id="full" class="secondary">⛶ Fullscreen</button>
+</div>
+
+<section class="info">
+  <div id="chapter">Ready to begin</div>
+  <div id="caption">Press Play to start the 4 minute 30 second animation.</div>
+  <div class="bar"><div id="progress"></div></div>
+  <div id="time">00:00 / 04:30</div>
+</section>
+<footer>Fan-made, non-commercial style demo. No official affiliation with either series.</footer>
+
+<script>
+(() => {
+  const canvas = document.getElementById('screen');
+  const ctx = canvas.getContext('2d');
+  const playBtn = document.getElementById('play');
+  const restartBtn = document.getElementById('restart');
+  const soundBtn = document.getElementById('sound');
+  const fullBtn = document.getElementById('full');
+  const chapterEl = document.getElementById('chapter');
+  const captionEl = document.getElementById('caption');
+  const progressEl = document.getElementById('progress');
+  const timeEl = document.getElementById('time');
+
+  const W = 960, H = 540, TOTAL = 270;
+  let elapsed = 0, playing = false, lastStamp = 0, soundOn = false;
+  let audioCtx = null, lastImpact = -1;
+
+  // Each chapter has a duration in seconds. Total = 270 seconds (4:30).
+  const scenes = [
+    {name:'CHAPTER 1 — THE MEETING', dur:25, text:'Two powerful fighters meet in a quiet, empty arena.'},
+    {name:'CHAPTER 2 — FIRST MOVE', dur:30, text:'They test each other with quick dashes and playful dodges.'},
+    {name:'CHAPTER 3 — SPEED CLASH', dur:30, text:'A fast exchange of punches and blocks creates bright impact flashes.'},
+    {name:'CHAPTER 4 — SKY BATTLE', dur:30, text:'Both leap into the air and race across the sky.'},
+    {name:'CHAPTER 5 — POWER UP', dur:30, text:'Goku gathers a glowing aura while Saitama calmly prepares.'},
+    {name:'CHAPTER 6 — ENERGY BURST', dur:30, text:'A colorful energy wave meets a powerful shockwave.'},
+    {name:'CHAPTER 7 — RAPID COMBO', dur:30, text:'A rapid sequence of dodges, blocks, and dramatic counters.'},
+    {name:'CHAPTER 8 — FINAL CHARGE', dur:30, text:'The arena lights up as both fighters prepare one final move.'},
+    {name:'CHAPTER 9 — FINAL CLASH', dur:35, text:'Their final moves collide in a huge flash of light.'},
+    {name:'CHAPTER 10 — THE END', dur:30, text:'The light fades. Both fighters stand, still ready for another round.'}
+  ];
+  let sceneStarts = [], totalCheck = 0;
+  scenes.forEach(s => { sceneStarts.push(totalCheck); totalCheck += s.dur; });
+
+  const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
+  const mix = (a,b,t) => a+(b-a)*t;
+  const ease = t => { t=clamp(t,0,1); return t*t*(3-2*t); };
+  const format = n => String(Math.floor(n)).padStart(2,'0');
+
+  function currentScene(t) {
+    for (let i=0; i<scenes.length; i++) {
+      if (t < sceneStarts[i] + scenes[i].dur) {
+        return {s:scenes[i], i, p:(t-sceneStarts[i])/scenes[i].dur};
+      }
+    }
+    return {s:scenes[scenes.length-1], i:scenes.length-1, p:1};
+  }
+
+  function background(t, flash=0) {
+    const sky = ctx.createLinearGradient(0,0,0,H);
+    sky.addColorStop(0,'#101a39'); sky.addColorStop(0.68,'#26375d'); sky.addColorStop(1,'#111a2b');
+    ctx.fillStyle = sky; ctx.fillRect(0,0,W,H);
+    // distant stars
+    for(let i=0;i<65;i++){
+      const x=(i*157)%W, y=(i*83)%310;
+      ctx.globalAlpha=.25+.2*Math.sin(t*1.5+i);
+      ctx.fillStyle='#dce8ff'; ctx.fillRect(x,y,2,2);
+    }
+    ctx.globalAlpha=1;
+    // distant arena silhouettes
+    ctx.fillStyle='#182642';
+    ctx.beginPath(); ctx.moveTo(0,410);
+    for(let x=0;x<=W;x+=80) ctx.lineTo(x,385+Math.sin(x*.018)*15);
+    ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.fill();
+    ctx.fillStyle='#314264'; ctx.fillRect(0,455,W,85);
+    ctx.strokeStyle='rgba(190,211,255,.14)'; ctx.lineWidth=2;
+    for(let x=-100;x<W+100;x+=80){ctx.beginPath();ctx.moveTo(W/2,455);ctx.lineTo(x,540);ctx.stroke();}
+    ctx.globalAlpha=clamp(flash,0,1)*.8;
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H); ctx.globalAlpha=1;
+  }
+
+  function aura(x,y,r,color,alpha,t) {
+    ctx.save(); ctx.globalAlpha=alpha*(.7+.3*Math.sin(t*8));
+    const g=ctx.createRadialGradient(x,y,4,x,y,r);
+    g.addColorStop(0,color); g.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  function line(x1,y1,x2,y2,color,width=8) {
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  }
+
+  // Simple original stick-figure designs with recognizable color themes.
+  function fighter(x, y, scale, color, accent, facing, pose, glow, t, bald=false) {
+    ctx.save(); ctx.translate(x,y); ctx.scale(scale*facing,scale);
+    if(glow) aura(0,-72,85,accent,.48,t);
+    const bob=Math.sin(t*5+(facing<0?1:0))*3;
+    const lean=pose.lean||0, arm=pose.arm||0, kick=pose.kick||0;
+    ctx.translate(0,bob); ctx.rotate(lean*.18);
+    // cape / gi outline
+    if(bald){
+      ctx.fillStyle=color; ctx.beginPath();
+      ctx.moveTo(-14,-91); ctx.lineTo(15,-91); ctx.lineTo(24,-35);
+      ctx.lineTo(0,-24); ctx.lineTo(-24,-35); ctx.closePath(); ctx.fill();
+      ctx.fillStyle=accent; ctx.fillRect(-17,-80,34,5);
+    } else {
+      ctx.fillStyle=color; ctx.beginPath();
+      ctx.moveTo(-13,-91); ctx.lineTo(14,-91); ctx.lineTo(19,-35);
+      ctx.lineTo(0,-26); ctx.lineTo(-19,-35); ctx.closePath(); ctx.fill();
+      ctx.fillStyle=accent; ctx.fillRect(-17,-78,34,6);
+      // spiky hair
+      ctx.fillStyle='#ffb52e'; ctx.beginPath();
+      ctx.moveTo(-16,-116); ctx.lineTo(-25,-135); ctx.lineTo(-8,-127);
+      ctx.lineTo(0,-149); ctx.lineTo(8,-128); ctx.lineTo(24,-139);
+      ctx.lineTo(17,-115); ctx.closePath(); ctx.fill();
+    }
+    // head and face
+    ctx.fillStyle='#f0c49b'; ctx.beginPath(); ctx.arc(0,-105,14,0,Math.PI*2); ctx.fill();
+    if(bald){ ctx.fillStyle='#f0c49b'; ctx.beginPath();ctx.arc(0,-116,13,Math.PI,Math.PI*2);ctx.fill(); }
+    ctx.fillStyle='#172033'; ctx.fillRect(4,-108,3,2);
+    // arms
+    const shoulderY=-78;
+    line(-12,shoulderY,-25+arm*9,-55+Math.sin(t*8)*4,'#f0c49b',8);
+    line(12,shoulderY,24+arm*10,-59-Math.sin(t*8)*4,'#f0c49b',8);
+    // fists
+    ctx.fillStyle='#f0c49b'; ctx.beginPath();ctx.arc(-25+arm*9,-55+Math.sin(t*8)*4,5,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(24+arm*10,-59-Math.sin(t*8)*4,5,0,7);ctx.fill();
+    // legs
+    line(-5,-31,-13+kick*20,4,'#202b43',10);
+    line(5,-31,13-kick*18,4,'#202b43',10);
+    // shoes
+    ctx.fillStyle=accent;ctx.fillRect(-20+kick*20,0,14,7);ctx.fillRect(7-kick*18,0,14,7);
+    ctx.restore();
+  }
+
+  function burst(x,y,r,color,alpha) {
+    ctx.save(); ctx.globalAlpha=alpha; ctx.strokeStyle=color; ctx.lineWidth=5;
+    for(let i=0;i<12;i++){
+      const a=i*Math.PI/6, inner=r*.45, outer=r*(.8+(i%2)*.25);
+      ctx.beginPath();ctx.moveTo(x+Math.cos(a)*inner,y+Math.sin(a)*inner);
+      ctx.lineTo(x+Math.cos(a)*outer,y+Math.sin(a)*outer);ctx.stroke();
+    }
+    ctx.beginPath();ctx.arc(x,y,r*.38,0,7);ctx.stroke();ctx.restore();
+  }
+
+  function draw(t) {
+    const {s,i,p}=currentScene(t);
+    const wave=Math.sin(t*3), fast=Math.sin(t*12), beat=Math.sin(t*7);
+    let gx=300, sx=660, gy=420, sy=420, gGlow=false, sGlow=false;
+    let gPose={lean:0,arm:0,kick:0}, sPose={lean:0,arm:0,kick:0};
+    let flash=0, effect=null;
+
+    switch(i){
+      case 0:
+        gx=mix(180,300,ease(p)); sx=mix(780,660,ease(p));
+        gPose.arm=.2*wave; sPose.arm=.1*wave; break;
+      case 1:
+        gx=300+Math.sin(p* Math.PI*4)*70; sx=660-Math.sin(p*Math.PI*4)*70;
+        gPose={lean:.5*wave,arm:1,kick:.3}; sPose={lean:-.35*wave,arm:.7,kick:.2};
+        effect=p>.25?{x:480,y:360,r:35+20*Math.abs(wave),c:'#dce8ff'}:null; break;
+      case 2:
+        gx=390+fast*35; sx=570-fast*35; gPose={lean:.8*fast,arm:1,kick:.5}; sPose={lean:-.8*fast,arm:1,kick:.5};
+        flash=Math.pow(Math.max(0,Math.sin(p*Math.PI*8)),12)*.35;
+        effect={x:480+fast*30,y:330+beat*25,r:30+Math.abs(fast)*25,c:'#ffe7a1'}; break;
+      case 3:
+        gy=300+Math.sin(p*Math.PI*5)*55; sy=300-Math.sin(p*Math.PI*5)*55;
+        gx=350+Math.sin(p*12)*55; sx=610-Math.sin(p*12)*55;
+        gPose={lean:.6*wave,arm:1,kick:.8}; sPose={lean:-.6*wave,arm:1,kick:.8};
+        effect={x:480,y:260+beat*35,r:30,c:'#b8d8ff'}; break;
+      case 4:
+        gGlow=true; gx=340+wave*12; sx=620-wave*12;
+        gPose={lean:0,arm:.2,kick:0}; sPose={lean:0,arm:.4,kick:0};
+        aura(340,330,130,'#ff9d35',.45,t); break;
+      case 5:
+        gGlow=true; sGlow=true; gx=390+wave*18; sx=570-wave*18;
+        gPose={lean:.5*fast,arm:1,kick:.4}; sPose={lean:-.5*fast,arm:1,kick:.4};
+        effect={x:480,y:330,r:65+Math.abs(wave)*40,c:'#a9c8ff'};
+        flash=Math.pow(Math.max(0,Math.sin(p*Math.PI*6)),10)*.45; break;
+      case 6:
+        gx=380+fast*55; sx=580-fast*55; gy=390+Math.sin(t*9)*20; sy=390-Math.sin(t*9)*20;
+        gGlow=true; gPose={lean:.9*fast,arm:1,kick:.8}; sPose={lean:-.9*fast,arm:1,kick:.8};
+        effect={x:480+fast*20,y:330,r:25+Math.abs(fast)*45,c:'#ffe0a3'}; break;
+      case 7:
+        gGlow=true; sGlow=true; gx=350+wave*10; sx=610-wave*10;
+        gPose={lean:.2*wave,arm:1,kick:.3}; sPose={lean:-.2*wave,arm:1,kick:.3};
+        aura(480,300,190,'#e7f0ff',.22,t); break;
+      case 8:
+        gGlow=true; sGlow=true;
+        const charge=ease(p/.45);
+        gx=mix(340,440,charge); sx=mix(620,520,charge);
+        gy=420-20*charge; sy=420-20*charge;
+        gPose={lean:.7*wave,arm:1,kick:.4}; sPose={lean:-.7*wave,arm:1,kick:.4};
+        effect={x:480,y:325,r:90+Math.abs(wave)*65,c:'#fff1c2'};
+        flash=p>.65?Math.pow(Math.max(0,Math.sin((p-.65)*Math.PI*10)),5)*.8:0; break;
+      case 9:
+        gx=340; sx=620; gGlow=true; sGlow=true;
+        gPose={lean:0,arm:.1,kick:0}; sPose={lean:0,arm:.1,kick:0};
+        aura(480,330,120,'#c8dcff',.3,t); break;
+    }
+
+    background(t,flash);
+    if(effect) burst(effect.x,effect.y,effect.r,effect.c,.8);
+    fighter(gx,gy,1.08,'#e87524','#ffbd3d',1,gPose,gGlow,t,false);
+    fighter(sx,sy,1.08,'#e7e9ef','#e94c4c',-1,sPose,sGlow,t,true);
+
+    // Name labels and cinematic overlay
+    ctx.fillStyle='rgba(5,10,22,.55)';ctx.fillRect(20,18,210,38);ctx.fillRect(730,18,210,38);
+    ctx.font='bold 21px system-ui';ctx.fillStyle='#ffbd62';ctx.fillText('GOKU',35,45);
+    ctx.fillStyle='#fff';ctx.fillText('SAITAMA',745,45);
+    ctx.fillStyle='rgba(4,8,18,.65)';ctx.fillRect(0,490,W,50);
+    ctx.font='bold 18px system-ui';ctx.fillStyle='#fff';ctx.textAlign='center';
+    ctx.fillText(s.name, W/2, 521);ctx.textAlign='left';
+
+    chapterEl.textContent=s.name;
+    captionEl.textContent=s.text;
+    progressEl.style.width=(t/TOTAL*100)+'%';
+    timeEl.textContent=`${format(t/60)}:${format(t%60)} / 04:30`;
+  }
+
+  function beep(freq=220, duration=.08) {
+    if(!soundOn) return;
+    try {
+      audioCtx ||= new (window.AudioContext||window.webkitAudioContext)();
+      const osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
+      osc.type='sine'; osc.frequency.value=freq;
+      gain.gain.setValueAtTime(.06,audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+duration);
+      osc.connect(gain);gain.connect(audioCtx.destination);
+      osc.start();osc.stop(audioCtx.currentTime+duration);
+    } catch(e) {}
+  }
+
+  function tick(stamp) {
+    if(!playing) return;
+    if(!lastStamp) lastStamp=stamp;
+    const dt=Math.min((stamp-lastStamp)/1000,.05); lastStamp=stamp;
+    elapsed=Math.min(TOTAL,elapsed+dt);
+    draw(elapsed);
+    const {i,p}=currentScene(elapsed);
+    if([2,5,6,8].includes(i) && p>.05 && Math.floor(elapsed*3)%5===0) {
+      const mark=Math.floor(elapsed*3);
+      if(mark!==lastImpact){lastImpact=mark;beep(150+Math.random()*180,.07);}
+    }
+    if(elapsed>=TOTAL){
+      playing=false;playBtn.textContent='▶ Play Again';
+      chapterEl.textContent='THE END — 04:30';
+      captionEl.textContent='Animation complete. Press Restart to watch again.';
+      return;
+    }
+    requestAnimationFrame(tick);
+  }
+
+  playBtn.addEventListener('click',()=>{
+    if(elapsed>=TOTAL) elapsed=0;
+    playing=!playing;
+    playBtn.textContent=playing?'Ⅱ Pause':'▶ Play';
+    if(playing){lastStamp=0;requestAnimationFrame(tick);}
+  });
+  restartBtn.addEventListener('click',()=>{
+    playing=false;elapsed=0;lastStamp=0;playBtn.textContent='▶ Play';draw(0);
+  });
+  soundBtn.addEventListener('click',()=>{
+    soundOn=!soundOn;soundBtn.textContent=soundOn?'🔊 Sound: On':'🔇 Sound: Off';
+    if(soundOn) beep(440,.12);
+  });
+  fullBtn.addEventListener('click',async()=>{
+    try {
+      if(!document.fullscreenElement) await canvas.requestFullscreen();
+      else await document.exitFullscreen();
+    } catch(e) { captionEl.textContent='Fullscreen is not available in this browser.'; }
+  });
+  draw(0);
+})();
+</script>
+</body>
+</html>
